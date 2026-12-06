@@ -1,0 +1,46 @@
+name: Verify segment-index
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            ext: ''
+          - os: windows-2022
+            ext: '.exe'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust with lint and formatting tools
+        run: rustup toolchain install 1.91.1 --profile minimal --component clippy --component rustfmt
+      - name: Format and lint
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Test the engine and publication boundaries
+        run: cargo test --locked --all-targets
+      - name: Compare CLI and binary format with Python oracle
+        run: |
+          cargo build --locked
+          python tests/wire.py target/debug/segment-index${{ matrix.ext }}
+      - name: Calibrate against compiled mutants
+        run: python tests/calibrate.py
+      - name: Reconcile README with checked-in trials
+        run: python benchmarks/claims.py
+      - name: Exercise native memory sampling and benchmark baselines
+        run: |
+          cargo build --release --locked --example trial
+          python benchmarks/run.py target/release/examples/trial${{ matrix.ext }} "$RUNNER_TEMP/segment-smoke" --smoke

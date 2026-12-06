@@ -1,0 +1,32 @@
+{
+  "system": "Windows",
+  "release": "11",
+  "machine": "AMD64",
+  "processor": "Intel64 Family 6 Model 191 Stepping 2, GenuineIntel",
+  "logical_cpus": 20,
+  "python": "3.14.0",
+  "rustc": [
+    "rustc 1.91.1 (ed61e7d7e 2025-11-07)",
+    "binary: rustc",
+    "commit-hash: ed61e7d7e242494fb7057f2657300d9e77bb4fcb",
+    "commit-date: 2025-11-07",
+    "host: x86_64-pc-windows-gnu",
+    "release: 1.91.1",
+    "LLVM version: 21.1.2"
+  ],
+  "block_rows": 128,
+  "shuffle_seed": 251,
+  "queries_per_batch": 1024,
+  "sizes": [
+    4096,
+    65536,
+    524288
+  ],
+  "seeds": [
+    17,
+    41,
+    73
+  ],
+  "workers": 54,
+  "profile": "release"
+}
