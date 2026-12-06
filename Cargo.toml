@@ -1,0 +1,9 @@
+[package]
+name = "segment-index"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+description = "Bounded-memory immutable ordered indexes for u64 records"
+
+[dependencies]
