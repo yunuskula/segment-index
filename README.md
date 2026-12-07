@@ -4,6 +4,8 @@ An immutable disk index for unique 64-bit keys and 64-bit values. A builder cons
 
 The storage problem is how to keep a large ordered index searchable within a fixed application memory budget while another process replaces it. The evaluation problem is how to catch a plausible wrong answer at a block boundary, distinguish it from a damaged file, and show that the tests actually detect both.
 
+[Storage and publication](#storage-and-publication) · [Experimental results](#experimental-results) · [Evidence and reproduction](#evidence-and-reproduction)
+
 ## Build and use
 
 Install rustup and the native linker for your host. The repository selects Rust 1.91.1 and commits Cargo.lock. The verification and experiment scripts also use Python 3.10 or newer with the standard library.
@@ -63,7 +65,24 @@ flowchart LR
 
 Each block carries its ordinal-bound CRC and each fence carries a separate CRC. Opening checks the exact length, all checksums, fence alignment and global key order. A block cache holds one page. A reader opened before replacement can continue to read the previous generation. Scratch files left by a terminated writer are outside the read path.
 
-The format fixes record widths so a reader can calculate block offsets without loading a table into memory. This trades support for variable-length records for direct addressing. Applications with mutable records or multi-file transactions need a separate coordination layer. The [binary specification](docs/format.md) and [design decisions](docs/decisions.md) cover byte layout, complexity, concurrency, failure boundaries and filesystem assumptions.
+The format fixes record widths so a reader can calculate block offsets without loading a table into memory. It stores a 32-byte header, 16 bytes per key/value record, a 4-byte CRC per data block and a 12-byte fence per block. Each fence holds the first key and its own CRC. For $N$ records and $M$ blocks, the exact file length is $32 + 16N + 16M$ bytes. Binding each block and fence checksum to its ordinal detects accidental relocation. CRCs do not authenticate a snapshot. [Binary specification](docs/format.md)
+
+### Work and memory costs
+
+Let $B$ be the block capacity in rows, $R$ the initial sort run capacity and $K$ the records returned by a range.
+
+| Path | Cost and trade-off |
+|---|---|
+| Sorted build | $O(N)$ sequential work with one block buffer. Fences spill to a temporary file for later append. |
+| Unsorted build | Initial sorting takes $O(N \log R)$ for multi-row runs. Each eight-way merge level processes the dataset with a bounded heap and buffered run readers. Temporary disk use is $O(N)$. The final merge streams into the sorted builder, where duplicate keys are rejected across runs. |
+| Open | Full $O(N)$ verification with $O(M)$ seeks and $O(B)$ page memory. Reusing a handle amortizes this scan. |
+| Query | Binary search probes $O(\log M)$ on-disk fences. A point then searches one block with $O(\log B)$ comparisons and pays $O(B)$ checksum work on a page miss. A range scans successive pages, reading $O(1 + K/B)$ pages and streaming results through a callback. |
+
+Bounds exclude caller-owned buffers and the OS file cache. The external sorter drops its run buffer before merging. Larger pages reduce fence overhead while increasing work on a page miss. Applications with mutable records or multi-file transactions need separate coordination. [Complexity and design decisions](docs/decisions.md#complexity) · [External sorter](src/sort.rs) · [Reader](src/reader.rs)
+
+### Snapshot visibility
+
+The builder syncs the candidate before renaming it over the destination. A single handle pins one generation, and successful competing builders publish in last-rename-wins order. A stopped writer before rename leaves the old snapshot visible, while a stop immediately after rename leaves the replacement visible. On Unix the builder syncs the parent directory after rename. A failure at that step can leave the new file visible with uncertain durability. Process-kill tests cover visibility on a running host. Power loss and network filesystems are outside the tested contract. [Publication code](src/build.rs) · [Crash witnesses](src/build/crash.rs) · [Filesystem assumptions](docs/decisions.md#one-immutable-file-per-published-snapshot)
 
 ## Experimental results
 
@@ -85,7 +104,9 @@ The table reports medians across three seeds on Windows 11 x86-64, using regular
 
 <!-- measured:end -->
 
-The disk baselines have different startup costs. The sparse engine verifies every record on open and reads only one page at a time during queries. The flat baseline opens a packed file and binary-searches records directly. The B-tree lives entirely in memory and has no persistence step. Its point latency shows the cost of crossing the file API even when the OS can cache the data.
+The disk baselines have different startup costs. The sparse engine verifies every record on open and reads one data page at a time during queries. The flat baseline opens a packed file and binary-searches records directly. Sparse point throughput trails flat at 65,536 rows in the displayed workload, then leads at 524,288 rows while taking longer to open. Repeated queries can amortize that validation cost. The B-tree is a faster in-memory baseline with a higher peak working set at the largest size and no persistence step. [Per-trial observations](benchmarks/results/trials.csv)
+
+The timed build uses already sorted input. External-merge correctness has differential test coverage, while this matrix provides no external-sort performance measurement. Queries ran on one thread under normal OS caching. Cold-device tails and storage used by the OS file cache were outside the measurement. [Benchmark protocol](benchmarks/README.md) · [Recorded environment](benchmarks/results/environment.json)
 
 The [individual trials](benchmarks/results/trials.csv) include clustered key spacing, hotspot queries and range latency tails. The [experiment protocol](benchmarks/README.md) describes trial order, memory accounting, cache state and reruns. CI recomputes the displayed table from the committed observations.
 
